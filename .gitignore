@@ -1,0 +1,8 @@
+data/*.csv
+metrics/
+models/
+logs/
+captures/
+report/
+__pycache__/
+*.pyc
