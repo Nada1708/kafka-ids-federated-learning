@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from pyspark.sql import SparkSession, functions as F
 from pyspark.sql.types import DoubleType, IntegerType, LongType, StringType, StructField, StructType
 
-from config import FEATURES, MAX_ABS, SCALE, TOPIC_CLEAN, TOPIC_RAW
+from config import FEATURES, LOG_BOUNDS, MAX_ABS, TOPIC_CLEAN, TOPIC_RAW
 
 BOOTSTRAP = "kafka:9092"
 
@@ -39,11 +39,12 @@ def is_valid():
 
 
 def clean_features(parsed):
-    """Drop invalid rows, then normalise: log1p(max(x, 0)) / SCALE (same as ml_utils.clean_transform)."""
+    """Drop invalid rows, then normalise: min(log1p(max(x, 0)) / LOG_BOUNDS[c], 1) (same as ml_utils.clean_transform)."""
     return parsed.where(is_valid()).select(
         "flow_id", "ts", "label", "attack", "family", "cls", "site",
         F.col("dst_port").cast("int").alias("port"),   # raw port kept for the dashboard
-        *[(F.log1p(F.greatest(F.col(c), F.lit(0.0))) / F.lit(SCALE)).alias(c) for c in FEATURES],
+        *[F.least(F.log1p(F.greatest(F.col(c), F.lit(0.0))) / F.lit(LOG_BOUNDS[c]), F.lit(1.0)).alias(c)
+          for c in FEATURES],
     )
 
 

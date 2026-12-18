@@ -13,7 +13,7 @@ Team: Elaali Nada, Tifardine Ikram
 ```
 CIC-IDS2017 CSV ──ETL──> producer.py ──> [network-flows] (partition = site) ──> Spark Structured Streaming
                                                                                 │  cleaning (NaN/inf/outliers)
-                                                                                │  normalisation log1p(x)/28
+                                                                                │  normalisation log1p(x)/borne du champ
                                                                                 │  10 s window stats (console)
                                                                                 ▼
                                                      [clean-flows] (partition k = data of site k only)
@@ -83,6 +83,24 @@ python producer.py --rate 300 --loop            # --split iid for identical site
 
 `CLASSES`, `SITE_FAMILIES` (which site sees which attacks), `ROUNDS`, `BATCH_PER_ROUND`, `LOCAL_EPOCHS`,
 `LEARNING_RATE`, `FEDPROX_MU`, `RESTRICT_SOFTMAX` / `FEDRS_ALPHA`, `AGG_RULE`.
+
+## Results (offline test bench, real CIC-IDS2017 data, 15 rounds x 2000 flows per site)
+
+| Setting | Accuracy | Macro-F1 | Attacks detected | False alarms |
+|---|---|---|---|---|
+| Centralised (reference) | 0.944 | 0.843 | 0.957 | 0.057 |
+| FedAvg, IID sites | 0.936 | 0.866 | 0.989 | 0.115 |
+| FedAvg, non-IID sites | 0.734 | 0.582 | 0.544 | 0.012 |
+| FedProx (mu=0.01), non-IID | 0.756 | 0.614 | 0.594 | 0.017 |
+| **FedRS, non-IID** | **0.929** | **0.825** | **0.979** | 0.117 |
+
+| Malicious site 3 | FedAvg | Median | Krum | FLTrust | Exclusion (distance + trusted set) |
+|---|---|---|---|---|---|
+| none (attacks detected) | 0.968 | 0.214 | 0.289 | 0.956 | 0.968 |
+| label flipping | 0.478 | 0.005 | 0.289 | 0.863 | **0.823** (flagged 100 %) |
+| label flipping x10 | 0.217 | 0.004 | 0.675 | 0.863 | **0.823** (flagged 100 %) |
+
+Honest clients are never flagged. Median and Krum fail with non-IID sites: each site is the only one to know its attack families, so the "majority" erases them.
 
 ## Limits
 

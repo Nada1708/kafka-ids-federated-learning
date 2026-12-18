@@ -40,9 +40,20 @@ FEATURE_MAP = {
 }
 FEATURES = list(FEATURE_MAP.values())
 
-# Normalisation: x -> log1p(max(x, 0)) / SCALE  (log1p(1e12) ~ 27.6, so values end up in [0, 1])
-# It is stateless, so every client applies the same transform without sharing any data.
-SCALE = 28.0
+# Normalisation: x -> min(log1p(max(x, 0)) / LOG_BOUNDS[f], 1)
+# Each field is divided by the log of its natural range (a port is <= 65535, a flag is 0/1, a duration
+# is <= 120 s...). These are fixed public constants: every client applies the same transform without
+# sharing any statistic of its data. (v1 used one constant, 28, for all fields: the 0/1 flags then
+# stayed near 0 and the model could not use them.)
+LOG_BOUNDS = {
+    "dst_port": 11.5, "flow_duration": 19.0, "fwd_pkts": 12.5, "bwd_pkts": 13.0, "fwd_bytes": 15.0,
+    "bwd_bytes": 20.5, "fwd_pkt_len_mean": 9.0, "bwd_pkt_len_mean": 9.0, "flow_bytes_s": 21.5,
+    "flow_pkts_s": 15.0, "flow_iat_mean": 19.0, "pkt_len_mean": 8.5, "avg_pkt_size": 8.5,
+    "syn_flags": 0.7, "ack_flags": 0.7, "init_win_fwd": 11.5, "fwd_pkt_len_max": 10.5,
+    "bwd_pkt_len_max": 10.0, "flow_iat_max": 19.0, "fwd_iat_total": 19.0, "fin_flags": 0.7,
+    "psh_flags": 0.7, "urg_flags": 0.7, "init_win_bwd": 11.5, "min_seg_fwd": 5.0,
+}
+SCALE = 28.0             # v1 constant, kept for reference
 MAX_ABS = 1e12  # larger values (and inf/NaN) are treated as corrupt and dropped
 
 # Attack families (multi-class). Raw CIC-IDS2017 labels are grouped into these families.
@@ -63,7 +74,7 @@ NUM_CLIENTS = 3          # = number of partitions of clean-flows (one "site" per
 ROUNDS = 15
 BATCH_PER_ROUND = 2000   # flows each client collects before training a round
 LOCAL_EPOCHS = 3
-LEARNING_RATE = 0.5
+LEARNING_RATE = 2.0
 FEDPROX_MU = 0.0         # > 0 turns FedAvg into FedProx (keeps local models close to the global one)
 RESTRICT_SOFTMAX = True  # FedRS: scale the logits of the classes a site has never seen (non-IID sites)
 FEDRS_ALPHA = 0.5        # 0 = unseen classes removed from the local softmax, 1 = plain softmax

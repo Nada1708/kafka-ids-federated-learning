@@ -175,7 +175,7 @@ for mode in ("none", "labelflip", "boost"):
         curves[(mode, dname)] = d
         if mode == "labelflip" and use_root:
             sec_flip = sec
-        if mode == "boost" and rule == "fedavg" and not excl:
+        if mode == "boost" and excl and not use_root:     # distance check only, with exclusion
             sec_boost = sec
         print(f"  {mode:9s} | {dname:32s} | macro-F1={last['macro_f1']:.4f} attack recall={last['recall']:.4f}")
 tab2 = pd.DataFrame(tab2)
@@ -199,7 +199,7 @@ if sec_boost is not None:
                 label=f"Client {c}" + (" (malveillant)" if c == 3 else ""))
     ax.axhline(3, color="#c0392b", ls="--", lw=1); ax.text(0, 3.2, "seuil d'alerte = 3", color="#c0392b", fontsize=9)
     ax.set_yscale("log"); ax.set_xlabel("Round"); ax.set_ylabel("Score de suspicion")
-    ax.set_title("Détection du client malveillant (attaque ×10)"); ax.legend(fontsize=9); ax.grid(alpha=.3)
+    ax.set_title("Contrôle par distance : client malveillant (attaque ×10)"); ax.legend(fontsize=9); ax.grid(alpha=.3)
     fig.savefig(f"{OUT_F}/exp_e2_suspicion.png"); plt.close(fig)
 
 if sec_flip is not None:

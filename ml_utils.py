@@ -9,7 +9,7 @@ Weights travel over Kafka as {"coef": K x d list, "intercept": K list}.
 import numpy as np
 import pandas as pd
 
-from config import CLASSES, FAMILY_OF, FEATURES, MAX_ABS, SCALE
+from config import CLASSES, FAMILY_OF, FEATURES, LOG_BOUNDS, MAX_ABS
 
 K = len(CLASSES)
 D = len(FEATURES)
@@ -35,7 +35,8 @@ def clean_transform(df: pd.DataFrame):
     Returns X (n x D) and the class index y (0 = BENIGN)."""
     X = df[FEATURES].apply(pd.to_numeric, errors="coerce").astype(float)
     mask = (np.isfinite(X) & (X.abs() < MAX_ABS)).all(axis=1)
-    X = np.log1p(X[mask].clip(lower=0)) / SCALE
+    bounds = np.array([LOG_BOUNDS[f] for f in FEATURES])
+    X = np.minimum(np.log1p(X[mask].clip(lower=0)) / bounds, 1.0)
     if "cls" in df.columns:
         y = df.loc[mask, "cls"].astype(int).values
     else:                                        # v1 files: only the raw label
@@ -69,7 +70,7 @@ def predict(X, w):
     return predict_proba(X, w).argmax(axis=1)
 
 
-def local_train(global_w, X, y, epochs, lr=0.5, mu=0.0, l2=1e-4, batch=128, seed=0, restrict=False, alpha=0.5):
+def local_train(global_w, X, y, epochs, lr=2.0, mu=0.0, l2=1e-4, batch=128, seed=0, restrict=False, alpha=0.5):
     """One FL round on a client: start from the global model, train on local data only.
     mu > 0 adds the FedProx proximal term. restrict=True is FedRS (Li & Zhan, KDD 2021): the logits
     of the classes this site has never seen are scaled by alpha (0 = removed), so a site does not
@@ -79,7 +80,8 @@ def local_train(global_w, X, y, epochs, lr=0.5, mu=0.0, l2=1e-4, batch=128, seed
     g = as_arrays(global_w)
     W, b = g["coef"].copy(), g["intercept"].copy()
     counts = np.bincount(y, minlength=K).astype(float)
-    cw = np.where(counts > 0, len(y) / (np.maximum(counts, 1) * max((counts > 0).sum(), 1)), 0.0)
+    # square-root class balancing: rare attacks count more, without drowning the normal traffic
+    cw = np.sqrt(np.where(counts > 0, len(y) / (np.maximum(counts, 1) * max((counts > 0).sum(), 1)), 0.0))
     sw = np.clip(cw[y], 0, 20)
     Y = np.eye(K)[y]
     absent = (counts == 0) if restrict else np.zeros(K, dtype=bool)
