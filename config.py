@@ -27,6 +27,16 @@ FEATURE_MAP = {
     "SYN Flag Count": "syn_flags",
     "ACK Flag Count": "ack_flags",
     "Init_Win_bytes_forward": "init_win_fwd",
+    # v2: extra features that separate the attack families (port scans, brute force, web attacks)
+    "Fwd Packet Length Max": "fwd_pkt_len_max",
+    "Bwd Packet Length Max": "bwd_pkt_len_max",
+    "Flow IAT Max": "flow_iat_max",
+    "Fwd IAT Total": "fwd_iat_total",
+    "FIN Flag Count": "fin_flags",
+    "PSH Flag Count": "psh_flags",
+    "URG Flag Count": "urg_flags",
+    "Init_Win_bytes_backward": "init_win_bwd",
+    "min_seg_size_forward": "min_seg_fwd",
 }
 FEATURES = list(FEATURE_MAP.values())
 
@@ -35,8 +45,26 @@ FEATURES = list(FEATURE_MAP.values())
 SCALE = 28.0
 MAX_ABS = 1e12  # larger values (and inf/NaN) are treated as corrupt and dropped
 
+# Attack families (multi-class). Raw CIC-IDS2017 labels are grouped into these families.
+CLASSES = ["BENIGN", "DoS", "DDoS", "PortScan", "Bot", "BruteForce", "WebAttack"]
+FAMILY_OF = {
+    "BENIGN": "BENIGN", "DDoS": "DDoS", "PortScan": "PortScan", "Bot": "Bot",
+    "DoS Hulk": "DoS", "DoS GoldenEye": "DoS", "DoS slowloris": "DoS", "DoS Slowhttptest": "DoS",
+    "FTP-Patator": "BruteForce", "SSH-Patator": "BruteForce",
+    "Web Attack Brute Force": "WebAttack", "Web Attack XSS": "WebAttack", "Web Attack Sql Injection": "WebAttack",
+}  # Infiltration (36 flows) and Heartbleed (11 flows) are too rare to learn and are dropped
+
+# Non-IID split: each site (= partition of clean-flows) sees normal traffic + its own attack families,
+# like three companies that are not hit by the same attacks.
+SITE_FAMILIES = {0: ["DoS", "DDoS"], 1: ["PortScan", "Bot"], 2: ["BruteForce", "WebAttack"]}
+
 # Federated learning
 NUM_CLIENTS = 3          # = number of partitions of clean-flows (one "site" per partition)
 ROUNDS = 15
 BATCH_PER_ROUND = 2000   # flows each client collects before training a round
 LOCAL_EPOCHS = 3
+LEARNING_RATE = 0.5
+FEDPROX_MU = 0.0         # > 0 turns FedAvg into FedProx (keeps local models close to the global one)
+RESTRICT_SOFTMAX = True  # FedRS: scale the logits of the classes a site has never seen (non-IID sites)
+FEDRS_ALPHA = 0.5        # 0 = unseen classes removed from the local softmax, 1 = plain softmax
+AGG_RULE = "fedavg"      # fedavg | median | trimmed | krum  (robust rules resist poisoned clients)

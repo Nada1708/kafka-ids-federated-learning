@@ -6,3 +6,5 @@ captures/
 report/
 __pycache__/
 *.pyc
+data/*.gz
+data/cic/

@@ -1,85 +1,98 @@
-# Real-time Intrusion Detection with Apache Kafka, Spark and Federated Learning
+# Real-time Intrusion Detection with Apache Kafka, Spark and Secure Federated Learning
 
-Big Data module – TP 8 (Project 2/2) – ENSA Béni Mellal
+Big Data module project – ENSA Béni Mellal
 Team: Elaali Nada, Tifardine Ikram
+
+**v2** adds two things on top of the v1 pipeline (Kafka → Spark → federated learning → live detection):
+
+1. **Multi-attack, non-IID sites.** Six attack families of CIC-IDS2017 (DoS, DDoS, PortScan, Bot, brute force, web attacks) and three sites that are *not* hit by the same attacks. FedAvg is compared with FedProx and FedRS (restricted softmax), which fixes most of the non-IID loss.
+2. **Security of federated learning.** A malicious site poisons the model (label flipping, or label flipping with its change multiplied by 10). The server checks every update twice (distance to the others, and detection rate on a small trusted set) and leaves the flagged clients out. These checks are compared with the robust aggregation rules from the literature (median, Krum, FLTrust).
 
 ## Architecture
 
 ```
-CIC-IDS2017 CSV ──ETL──> producer.py ──> [network-flows] ──> Spark Structured Streaming
-                                                              │  cleaning (NaN/inf/outliers)
-                                                              │  normalisation log1p(x)/28
-                                                              │  10 s window stats (console)
-                                                              ▼
-                                                        [clean-flows] (3 partitions = 3 sites)
+CIC-IDS2017 CSV ──ETL──> producer.py ──> [network-flows] (partition = site) ──> Spark Structured Streaming
+                                                                                │  cleaning (NaN/inf/outliers)
+                                                                                │  normalisation log1p(x)/28
+                                                                                │  10 s window stats (console)
+                                                                                ▼
+                                                     [clean-flows] (partition k = data of site k only)
                                ┌──────────────────────────────┼──────────────────────────┐
                                ▼                              ▼                          ▼
-                        fl_client.py --id 1          fl_client.py --id 2        fl_client.py --id 3
-                        (local data stays here, only model weights leave)
-                               └────────────> [model-updates] <──────────────────────────┘
+                     site A: DoS, DDoS             site B: PortScan, Bot      site C: brute force, web
+                     fl_client.py --id 1           fl_client.py --id 2        fl_client.py --id 3 [--malicious boost]
+                               └────────────> [model-updates] <──────────────────────────┘   (weights only)
                                                       │
-                                                aggregator.py  (FedAvg + test-set evaluation)
+                          aggregator.py: 1) checks every update (distance + trusted set)
+                                         2) aggregation (fedavg | median | krum | fltrust, optional exclusion)
                                                       │
                                                [global-model] ──> back to the clients (next round)
                                                       │
-                     detector.py (applies latest global model to every flow) ──> [detections]
-                                                                                       │
-                                                                        dashboard.py (Streamlit)
+                     detector.py (normal / attack family for every flow) ──> [detections] ──> dashboard.py
 ```
 
 | Component | Role |
 |---|---|
-| `prepare_data.py` | ETL: reads CIC-IDS2017, selects 16 features, binary label, sampling, train/test split |
-| `producer.py` | Replays flows into Kafka as a live stream (configurable rate) |
-| `spark/stream_cleaning.py` | Spark Structured Streaming: parsing, cleaning, normalisation, windowed stats |
-| `fl_client.py` | Federated client: trains locally on its own partition, sends weights only |
-| `aggregator.py` | FL server: FedAvg, publishes global model, logs metrics per round |
-| `detector.py` | Real-time detection with the latest global model |
-| `dashboard.py` | Live dashboard (traffic, alerts, live confusion matrix, FL metrics) |
-| `baseline_centralized.py` | Same model trained centrally → comparison plot `metrics/comparison.png` |
+| `prepare_data.py` | ETL: reads CIC-IDS2017, 25 features, groups labels into 7 classes, capped sampling per family, IID and non-IID sites, test set, small trusted set for the server |
+| `producer.py` | Replays flows into Kafka, each flow on the partition of its site (`--split noniid` or `iid`) |
+| `spark/stream_cleaning.py` | Spark Structured Streaming: parsing, cleaning, normalisation, windowed stats; keeps every site on its own partition |
+| `fl_client.py` | Federated client: reads only its partition, trains locally (FedAvg / FedProx `--mu` / FedRS), sends weights only. `--malicious labelflip|boost` turns it into an attacker |
+| `aggregator.py` | FL server: anomaly checks, aggregation (`--rule`, `--exclude-flagged`), publishes the global model, logs `metrics/fl_metrics.csv` and `metrics/fl_security.csv` |
+| `detector.py` | Real-time detection with the latest global model (alert + predicted family) |
+| `dashboard.py` | Live dashboard: traffic, alerts by family, confusion matrix, FL metrics, suspicion score per client |
+| `baseline_centralized.py` | Same model trained centrally (reference) |
+| `fl_experiments.py` | Offline test bench (no Kafka, ~1 min): heterogeneity and security experiments, tables and figures |
 
-Model: logistic regression trained by SGD (`SGDClassifier`, `partial_fit`), chosen because it trains incrementally on streams, is light on CPU, and its weights (17 numbers) are tiny to send over Kafka.
+Model: multinomial logistic regression (7 classes, 25 features) written in NumPy, so that every training step can be changed (FedProx term, FedRS, poisoning) and the weights (182 numbers) stay tiny on Kafka.
 
 ## Setup (once)
 
-1. Install Docker Desktop and Python 3.10+.
-2. `pip install -r requirements.txt`
-3. Download CIC-IDS2017 (`MachineLearningCSV.zip`) from https://www.unb.ca/cic/datasets/ids-2017.html (or Kaggle "CICIDS2017"), and take e.g. `Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv`.
-4. ETL:
-   ```
-   python prepare_data.py --input "path/to/Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv"
-   ```
-   (several files: `--input "MachineLearningCVE/*.csv" --rows 200000`)
+Double-click **`1_INSTALLER.bat`**. It checks Docker, installs the Python libraries, takes the dataset
+(`MachineLearningCSV.zip` from your Downloads folder if it is there, otherwise the 6 useful days from a mirror), runs the ETL and starts Kafka + Spark.
 
-## Run (one terminal per line, in this order)
-
+Manual equivalent:
 ```
-docker compose up -d                 # Kafka + topics + Spark (first time: ~2 min, downloads images/jars)
-docker logs -f spark                 # wait for "Spark streaming job started"
-python aggregator.py
+pip install -r requirements.txt
+python prepare_data.py --input "data/cic/*.csv"
+docker compose up -d
+```
+
+## Run
+
+| Script | What it does |
+|---|---|
+| `2_LANCER_DEMO.bat` | Full live demo: Spark, aggregator, 3 honest clients, detector, dashboard, producer |
+| `5_DEMO_ATTAQUE.bat` | Same, but client 3 is malicious (`--malicious boost`) and the aggregator excludes flagged clients |
+| `6_EXPERIENCES.bat` | Offline test bench → `metrics/exp_*.csv`, `report/figures/exp_*.png` |
+| `3_RESULTATS_RAPPORT.bat` | Centralised baseline + report figures after a live run |
+| `4_ARRETER.bat` | Stops everything |
+
+Manual run (one terminal per line):
+```
+docker compose up -d
+python aggregator.py --exclude-flagged          # or --rule median | krum | fltrust
 python fl_client.py --id 1
 python fl_client.py --id 2
-python fl_client.py --id 3
+python fl_client.py --id 3                      # add --malicious boost for the attack demo
 python detector.py
 streamlit run dashboard.py
-python producer.py --rate 300        # starts the stream: everything begins moving
+python producer.py --rate 300 --loop            # --split iid for identical sites
 ```
 
-Training takes ~15 rounds × 20 s ≈ 5 min at 300 flows/s. Then:
+## Main settings (`config.py`)
 
-```
-python baseline_centralized.py       # centralised vs federated comparison -> metrics/comparison.png
-docker logs spark                    # windowed stats tables (screenshot them for the report)
-```
+`CLASSES`, `SITE_FAMILIES` (which site sees which attacks), `ROUNDS`, `BATCH_PER_ROUND`, `LOCAL_EPOCHS`,
+`LEARNING_RATE`, `FEDPROX_MU`, `RESTRICT_SOFTMAX` / `FEDRS_ALPHA`, `AGG_RULE`.
 
-Stop: Ctrl+C in each terminal, then `docker compose down`.
+## Limits
 
-## Settings
-
-All in `config.py`: number of clients, rounds, batch size per round, local epochs, features.
+- Replayed 2017 traffic; the trusted set of the server assumes the server owns a few labelled flows of every family.
+- A single Kafka broker without TLS or authentication.
+- Hyper-parameters (FedProx mu, FedRS alpha) are chosen on the test set by the test bench: there is no separate validation set.
 
 ## Troubleshooting
 
 - *"Topic not found"*: Kafka is not ready yet; wait 20 s after `docker compose up -d`.
 - Clients wait forever for data: start the producer **after** the clients; check `docker logs spark`.
 - Fresh restart: `docker compose down` then `docker compose up -d` (topics and Spark checkpoints are reset).
+- v1 data files (DDoS only) still work: the pipeline then has only two classes in use.

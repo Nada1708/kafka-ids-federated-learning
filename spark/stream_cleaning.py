@@ -17,7 +17,8 @@ BOOTSTRAP = "kafka:9092"
 
 SCHEMA = StructType(
     [StructField("flow_id", LongType()), StructField("ts", DoubleType()),
-     StructField("label", IntegerType()), StructField("attack", StringType())]
+     StructField("label", IntegerType()), StructField("attack", StringType()),
+     StructField("family", StringType()), StructField("cls", IntegerType()), StructField("site", IntegerType())]
     + [StructField(c, DoubleType()) for c in FEATURES]
 )
 
@@ -31,7 +32,7 @@ def parse(raw):
 
 def is_valid():
     """Cleaning rule: no missing, NaN, infinite or absurd values."""
-    cond = F.col("flow_id").isNotNull() & F.col("label").isNotNull()
+    cond = F.col("flow_id").isNotNull() & F.col("label").isNotNull() & F.col("cls").isNotNull()
     for c in FEATURES:
         cond = cond & F.col(c).isNotNull() & ~F.isnan(c) & (F.abs(F.col(c)) < MAX_ABS)
     return cond
@@ -40,7 +41,7 @@ def is_valid():
 def clean_features(parsed):
     """Drop invalid rows, then normalise: log1p(max(x, 0)) / SCALE (same as ml_utils.clean_transform)."""
     return parsed.where(is_valid()).select(
-        "flow_id", "ts", "label", "attack",
+        "flow_id", "ts", "label", "attack", "family", "cls", "site",
         F.col("dst_port").cast("int").alias("port"),   # raw port kept for the dashboard
         *[(F.log1p(F.greatest(F.col(c), F.lit(0.0))) / F.lit(SCALE)).alias(c) for c in FEATURES],
     )
@@ -71,7 +72,9 @@ def main():
     parsed = parse(raw)
     features = clean_features(parsed)
 
-    (features.select(F.col("flow_id").cast("string").alias("key"),   # key spreads flows over the 3 partitions
+    # each site keeps its own partition of clean-flows: partition = site (one FL client per partition)
+    (features.select(F.col("flow_id").cast("string").alias("key"),
+                     F.col("site").alias("partition"),
                      F.to_json(F.struct(*features.columns)).alias("value"))
      .writeStream.format("kafka")
      .option("kafka.bootstrap.servers", BOOTSTRAP)

@@ -77,10 +77,12 @@ save(fig, "01_architecture.png")
 # 2. Dataset -----------------------------------------------------------------------------
 if os.path.exists("metrics/dataset_stats.csv"):
     ds = pd.read_csv("metrics/dataset_stats.csv")
+    key = "family" if "family" in ds.columns else "attack"
+    agg = ds.groupby(key)["flows"].sum().sort_values(ascending=False)
     fig, ax = plt.subplots(figsize=(7, 3.6))
-    cols = [GREEN if a.upper() == "BENIGN" else RED for a in ds["attack"]]
-    bars = ax.barh(ds["attack"], ds["flows"], color=cols)
-    ax.bar_label(bars, labels=[f"{v:,}".replace(",", " ") for v in ds["flows"]], padding=4)
+    cols = [GREEN if a.upper() == "BENIGN" else RED for a in agg.index]
+    bars = ax.barh(agg.index, agg.values, color=cols)
+    ax.bar_label(bars, labels=[f"{v:,}".replace(",", " ") for v in agg.values], padding=4)
     ax.set_xlabel("Nombre de flux réseau"); ax.invert_yaxis()
     ax.set_title(f"Jeu de données CIC-IDS2017 : {int(ds['rows_read'].iloc[0]):,} flux lus, "
                  f"{int(ds['rows_invalid'].iloc[0]):,} invalides (NaN/inf)".replace(",", " "))
@@ -113,15 +115,19 @@ if os.path.exists("logs/spark.log"):
 if os.path.exists("metrics/fl_metrics.csv"):
     fl = pd.read_csv("metrics/fl_metrics.csv")
     fig, ax = plt.subplots(figsize=(8, 4))
-    for m, c in zip(["accuracy", "precision", "recall", "f1"], [BLUE, ORANGE, GREEN, RED]):
-        ax.plot(fl["round"], fl[m], marker="o", ms=4, color=c, label=m.capitalize() if m != "f1" else "F1-score")
+    for m, c in zip(["accuracy", "precision", "recall", "f1", "macro_f1"], [BLUE, ORANGE, GREEN, RED, GREY]):
+        if m in fl.columns:
+            ax.plot(fl["round"], fl[m], marker="o", ms=4, color=c,
+                    label={"f1": "F1 (attaque/normal)", "macro_f1": "Macro-F1 (familles)"}.get(m, m.capitalize()))
     ax.set_xlabel("Round d'apprentissage fédéré"); ax.set_ylabel("Score (jeu de test)")
-    ax.set_title("Évolution du modèle global (FedAvg, 3 clients)"); ax.legend(frameon=False, ncol=4, loc="lower right")
+    rule = fl["rule"].iloc[0] if "rule" in fl.columns else "fedavg"
+    ax.set_title(f"Évolution du modèle global ({rule}, 3 clients)"); ax.legend(frameon=False, ncol=3, loc="lower right", fontsize=8)
     ax.grid(alpha=.25); ax.xaxis.set_major_locator(MaxNLocator(integer=True))
     save(fig, "04_rounds_federes.png")
     last = fl.iloc[-1]
     summary.append(f"- Modèle fédéré (round {int(last['round'])}) : accuracy {last['accuracy']:.3f}, précision "
-                   f"{last['precision']:.3f}, rappel {last['recall']:.3f}, F1 {last['f1']:.3f} "
+                   f"{last['precision']:.3f}, rappel {last['recall']:.3f}, F1 {last['f1']:.3f}, "
+                   f"macro-F1 {last.get('macro_f1', float('nan')):.3f} "
                    f"({int(last['samples']):,} flux vus, {last['time_s']:.0f} s)")
 
 # 5. Federated vs centralised -------------------------------------------------------------
@@ -137,8 +143,9 @@ if os.path.exists("metrics/fl_metrics.csv") and os.path.exists("metrics/central_
     save(fig, "05_federe_vs_centralise.png")
     c, f = ce.iloc[-1], fl.iloc[-1]
     summary.append("\n| Métrique | Centralisé | Fédéré |\n|---|---|---|")
-    for m in ["accuracy", "precision", "recall", "f1"]:
-        summary.append(f"| {m} | {c[m]:.3f} | {f[m]:.3f} |")
+    for m in ["accuracy", "precision", "recall", "f1", "macro_f1"]:
+        if m in c and m in f:
+            summary.append(f"| {m} | {c[m]:.3f} | {f[m]:.3f} |")
 
 # 6. Live confusion matrix ---------------------------------------------------------------
 if os.path.exists("metrics/detector_stats.csv"):

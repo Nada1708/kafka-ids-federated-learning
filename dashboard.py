@@ -64,8 +64,18 @@ while True:
                 if os.path.exists("metrics/fl_metrics.csv"):
                     fl = pd.read_csv("metrics/fl_metrics.csv")
                     if len(fl):
-                        st.line_chart(fl.set_index("round")[["accuracy", "precision", "recall", "f1"]])
+                        cols = [c for c in ["accuracy", "recall", "f1", "macro_f1"] if c in fl.columns]
+                        st.line_chart(fl.set_index("round")[cols])
+                if "pred_family" in df.columns:
+                    st.subheader("Alerts by predicted attack family")
+                    st.bar_chart(df[df["pred"] == 1]["pred_family"].value_counts())
+                if os.path.exists("metrics/fl_security.csv"):
+                    sec = pd.read_csv("metrics/fl_security.csv")
+                    if len(sec):
+                        st.subheader("FL security: suspicion score per client (> 3 = flagged)")
+                        st.line_chart(sec.pivot_table(index="round", columns="client", values="score"))
                 st.subheader("Latest alerts")
-                alerts = df[df["pred"] == 1].tail(12)[["flow_id", "port", "attack", "prob", "model_round"]]
+                cols = [c for c in ["flow_id", "site", "port", "attack", "pred_family", "prob", "model_round"] if c in df.columns]
+                alerts = df[df["pred"] == 1].tail(12)[cols]
                 st.dataframe(alerts.iloc[::-1], hide_index=True)
     time.sleep(1)
